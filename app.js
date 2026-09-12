@@ -6,6 +6,15 @@ const toast = document.querySelector('#toast');
 const title = document.querySelector('#track-title');
 const meta = document.querySelector('#track-meta');
 const progress = document.querySelector('#progress');
+const keyInput = document.querySelector('#api-key');
+const apiPanel = document.querySelector('#api-panel');
+const audio = document.querySelector('#audio');
+const voiceSelect = document.querySelector('#voice');
+const voiceId = document.querySelector('#voice-id');
+const endpoint = 'https://api.minimaxi.com/v1/t2a_v2';
+
+const getKey = () => sessionStorage.getItem('minimax_api_key') || '';
+keyInput.value = getKey();
 const updateCount = () => count.textContent = `${script.value.length.toLocaleString()} / 10,000`;
 updateCount();
 script.addEventListener('input', updateCount);
@@ -13,15 +22,35 @@ speed.addEventListener('input', () => speedValue.textContent = `${Number(speed.v
 document.querySelectorAll('.mood').forEach(button => button.addEventListener('click', () => { document.querySelector('.mood.selected').classList.remove('selected'); button.classList.add('selected'); }));
 document.querySelector('#insert-pause').addEventListener('click', () => { script.setRangeText('(breath)', script.selectionStart, script.selectionEnd, 'end'); script.focus(); updateCount(); });
 document.querySelector('#clear-script').addEventListener('click', () => { script.value = ''; script.focus(); updateCount(); });
-document.querySelector('#new-project').addEventListener('click', () => { script.value = ''; updateCount(); script.focus(); });
-document.querySelector('#generate').addEventListener('click', () => {
+document.querySelector('#api-toggle').addEventListener('click', () => { apiPanel.hidden = false; keyInput.focus(); });
+document.querySelector('#api-close').addEventListener('click', () => { apiPanel.hidden = true; });
+document.querySelector('#save-key').addEventListener('click', () => { if (!keyInput.value.trim()) return notify('请粘贴 MiniMax API Key'); sessionStorage.setItem('minimax_api_key', keyInput.value.trim()); apiPanel.hidden = true; notify('已临时保存到本次浏览器会话'); });
+document.querySelector('#clear-key').addEventListener('click', () => { sessionStorage.removeItem('minimax_api_key'); keyInput.value = ''; notify('已清除本次会话 API Key'); });
+voiceSelect.addEventListener('change', () => { voiceId.textContent = voiceSelect.value; });
+document.querySelector('#play-audio').addEventListener('click', () => { if (!audio.src) return notify('还没有可回放的音频'); audio.paused ? audio.play() : audio.pause(); });
+audio.addEventListener('play', () => document.querySelector('#play-audio').textContent = '❚❚');
+audio.addEventListener('pause', () => document.querySelector('#play-audio').textContent = '▶');
+audio.addEventListener('timeupdate', () => { if (audio.duration) progress.style.width = `${(audio.currentTime / audio.duration) * 100}%`; });
+audio.addEventListener('loadedmetadata', () => { const seconds = Math.ceil(audio.duration); document.querySelector('#duration').textContent = `${String(Math.floor(seconds / 60)).padStart(2,'0')}:${String(seconds % 60).padStart(2,'0')}`; });
+
+async function requestAudio(text) {
+  const apiKey = getKey() || keyInput.value.trim();
+  if (!apiKey) { apiPanel.hidden = false; keyInput.focus(); throw new Error('请先填写并临时保存 API Key'); }
+  const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model: document.querySelector('#model').value, text, stream: false, language_boost: 'Chinese', output_format: 'url', voice_setting: { voice_id: voiceSelect.value, speed: Number(speed.value), vol: 1, pitch: 0 }, audio_setting: { sample_rate: 32000, bitrate: 128000, format: 'mp3', channel: 1 } }) });
+  const body = await response.json();
+  if (!response.ok || body.base_resp?.status_code) throw new Error(body.base_resp?.status_msg || 'MiniMax 未能生成音频');
+  const source = body.data?.audio;
+  if (!source) throw new Error('MiniMax 没有返回音频');
+  audio.src = source.startsWith('http') ? source : `data:audio/mpeg;base64,${source}`;
+  await audio.play().catch(() => {});
+}
+
+document.querySelector('#generate').addEventListener('click', async () => {
   if (!script.value.trim()) return notify('请先写入要生成的文稿');
-  const voice = document.querySelector('#voice').value;
-  const model = document.querySelector('#model').selectedOptions[0].text.split(' · ')[0];
-  title.textContent = script.value.trim().replace(/\(.*?\)/g, '').slice(0, 18) + (script.value.length > 18 ? '…' : '');
-  meta.textContent = `${model} · ${voice} · 已生成试听`;
-  document.querySelector('#duration').textContent = `00:${String(Math.max(5, Math.ceil(script.value.length / 8))).padStart(2,'0')}`;
-  progress.style.width = '0'; requestAnimationFrame(() => progress.style.width = '38%');
-  notify('试听已生成。接入服务端后将由 MiniMax 返回真实音频。');
+  const button = document.querySelector('#generate'); button.disabled = true; button.querySelector('span').textContent = '正在生成…'; progress.style.width = '12%';
+  try { await requestAudio(script.value.trim()); const model = document.querySelector('#model').selectedOptions[0].text.split(' · ')[0]; title.textContent = script.value.trim().replace(/\(.*?\)/g, '').slice(0, 18) + (script.value.length > 18 ? '…' : ''); meta.textContent = `${model} · ${voiceSelect.selectedOptions[0].text} · 正在回放`; notify('真实音频已生成，可随时暂停或继续回放'); } catch (error) { progress.style.width = '0'; notify(error.message); } finally { button.disabled = false; button.querySelector('span').textContent = '生成试听'; }
 });
-function notify(message){ toast.textContent = message; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3300); }
+document.querySelector('#preview-voice').addEventListener('click', async () => { try { notify('正在生成该音色的试听…'); await requestAudio('你好，欢迎来到声场。这是当前音色的试听。'); title.textContent = `${voiceSelect.selectedOptions[0].text} · 音色试听`; meta.textContent = `${voiceSelect.value} · 正在回放`; } catch (error) { notify(error.message); } });
+document.querySelector('#load-voices').addEventListener('click', async () => { const apiKey = getKey() || keyInput.value.trim(); if (!apiKey) { apiPanel.hidden = false; return notify('请先填写并临时保存 API Key'); } try { const response = await fetch('https://api.minimaxi.com/v1/get_voice', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ voice_type: 'all' }) }); const body = await response.json(); if (!response.ok || body.base_resp?.status_code) throw new Error(body.base_resp?.status_msg || '音色加载失败'); const voices = [...(body.system_voice || []), ...(body.voice_cloning || []), ...(body.voice_generation || [])]; if (!voices.length) throw new Error('当前账号没有可用音色'); voiceSelect.innerHTML = voices.map(v => `<option value="${escapeHtml(v.voice_id)}">${escapeHtml(v.voice_name || v.voice_id)}</option>`).join(''); voiceId.textContent = voiceSelect.value; notify(`已加载 ${voices.length} 个可用音色`); } catch (error) { notify(error.message); } });
+function escapeHtml(value) { return String(value).replace(/[&<>'\"]/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' })[char]); }
+function notify(message) { toast.textContent = message; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 3300); }

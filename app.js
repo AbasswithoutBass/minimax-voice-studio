@@ -28,6 +28,20 @@ document.querySelector('#save-key').addEventListener('click', () => { if (!keyIn
 document.querySelector('#clear-key').addEventListener('click', () => { sessionStorage.removeItem('minimax_api_key'); keyInput.value = ''; notify('已清除本次会话 API Key'); });
 voiceSelect.addEventListener('change', () => { voiceId.textContent = voiceSelect.value; });
 document.querySelector('#play-audio').addEventListener('click', () => { if (!audio.src) return notify('还没有可回放的音频'); audio.paused ? audio.play() : audio.pause(); });
+document.querySelector('#download-audio').addEventListener('click', async () => {
+  if (!audio.src) return notify('请先生成一段音频');
+  try {
+    const response = await fetch(audio.currentSrc || audio.src);
+    if (!response.ok) throw new Error('下载链接不可用');
+    const blob = await response.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `声场-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.mp3`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    notify('正在下载 MP3');
+  } catch (error) { notify('无法下载该音频，请重新生成后再试'); }
+});
 audio.addEventListener('play', () => document.querySelector('#play-audio').textContent = '❚❚');
 audio.addEventListener('pause', () => document.querySelector('#play-audio').textContent = '▶');
 audio.addEventListener('timeupdate', () => { if (audio.duration) progress.style.width = `${(audio.currentTime / audio.duration) * 100}%`; });

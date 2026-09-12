@@ -49,7 +49,22 @@
               <select id="model"><option value="speech-2.8-turbo">Speech 2.8 Turbo · 实时</option><option value="speech-2.8-hd">Speech 2.8 HD · 高保真</option></select>
             </label>
             <label>声线
-              <select id="voice"><option value="Chinese (Mandarin)_Reliable_Executive">沉稳高管</option><option value="Chinese (Mandarin)_News_Anchor">新闻女声</option><option value="Chinese (Mandarin)_Warm_Girl">温暖女声</option><option value="Chinese (Mandarin)_Gentle_Youth">温柔青年</option></select>
+              <select id="voice">
+                <optgroup label="普通话 / 中国大陆">
+                  <option value="Chinese (Mandarin)_Reliable_Executive">沉稳高管</option>
+                  <option value="Chinese (Mandarin)_News_Anchor">新闻女声</option>
+                  <option value="Chinese (Mandarin)_Warm_Girl">温暖女声</option>
+                  <option value="Chinese (Mandarin)_Gentle_Youth">温柔青年</option>
+                </optgroup>
+                <optgroup label="粤语 / 中国香港">
+                  <option value="Cantonese_ProfessionalHost (F)">专业女主持</option>
+                  <option value="Cantonese_ProfessionalHost (M)">专业男主持</option>
+                </optgroup>
+                <optgroup label="英语 / 全球">
+                  <option value="English_expressive_narrator">Expressive Narrator</option>
+                  <option value="English_magnetic_voiced_man">Magnetic-voiced Male</option>
+                </optgroup>
+              </select>
             </label>
             <div class="voice-tools"><span id="voice-id">Chinese (Mandarin)_Reliable_Executive</span><button class="text-button" id="load-voices">加载我的音色</button><button class="text-button" id="preview-voice">试听音色</button></div>
             <div class="slider-label"><span>语速</span><output id="speed-value">1.0×</output></div>

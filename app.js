@@ -12,6 +12,80 @@ const audio = document.querySelector('#audio');
 const voiceSelect = document.querySelector('#voice');
 const voiceId = document.querySelector('#voice-id');
 const endpoint = 'https://api.minimaxi.com/v1/t2a_v2';
+const gainControl = document.querySelector('#gain');
+const gainValue = document.querySelector('#gain-value');
+const gainStatus = document.querySelector('#gain-status');
+let originalBlob = null;
+let processedBlob = null;
+let processedUrl = null;
+let revision = 0;
+let decodingContext = null;
+
+function encodeWav(buffer, factor) {
+  const channels = buffer.numberOfChannels;
+  const frames = buffer.length;
+  const data = new DataView(new ArrayBuffer(44 + frames * channels * 2));
+  const write = (offset, value) => { for (let i = 0; i < value.length; i++) data.setUint8(offset + i, value.charCodeAt(i)); };
+  write(0, 'RIFF'); data.setUint32(4, 36 + frames * channels * 2, true);
+  write(8, 'WAVE'); write(12, 'fmt '); data.setUint32(16, 16, true);
+  data.setUint16(20, 1, true); data.setUint16(22, channels, true);
+  data.setUint32(24, buffer.sampleRate, true);
+  data.setUint32(28, buffer.sampleRate * channels * 2, true);
+  data.setUint16(32, channels * 2, true); data.setUint16(34, 16, true);
+  write(36, 'data'); data.setUint32(40, frames * channels * 2, true);
+  const channelData = Array.from({length: channels}, (_, i) => buffer.getChannelData(i));
+  let offset = 44;
+  for (let i = 0; i < frames; i++) for (const channel of channelData) {
+    const sample = Math.max(-1, Math.min(1, channel[i] * factor));
+    data.setInt16(offset, sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767), true);
+    offset += 2;
+  }
+  return new Blob([data], {type: 'audio/wav'});
+}
+
+async function applyGain() {
+  if (!originalBlob) return;
+  const current = ++revision;
+  gainStatus.textContent = '正在处理音频…';
+  document.querySelector('#download-enhanced').disabled = true;
+  try {
+    decodingContext ||= new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await decodingContext.decodeAudioData(await originalBlob.arrayBuffer());
+    let peak = 0;
+    for (let c = 0; c < decoded.numberOfChannels; c++) {
+      const samples = decoded.getChannelData(c);
+      for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+    }
+    const wanted = Math.pow(10, Number(gainControl.value) / 20);
+    const factor = peak ? Math.min(wanted, 0.98 / peak) : wanted;
+    const output = encodeWav(decoded, factor);
+    if (current !== revision) return;
+    const wasPlaying = !audio.paused;
+    const position = audio.currentTime || 0;
+    const oldUrl = processedUrl;
+    processedBlob = output;
+    processedUrl = URL.createObjectURL(output);
+    audio.src = processedUrl;
+    audio.currentTime = Math.min(position, decoded.duration);
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    if (wasPlaying) await audio.play().catch(() => {});
+    const actual = 20 * Math.log10(factor);
+    gainStatus.textContent = factor + 1e-6 < wanted
+      ? `为避免削波，实际增益 ${actual >= 0 ? '+' : ''}${actual.toFixed(1)} dB。`
+      : `试听和 WAV 下载已应用 +${Number(gainControl.value).toFixed(1)} dB。`;
+  } catch (error) {
+    if (current === revision) { processedBlob = null; gainStatus.textContent = '音频处理失败，可下载原始 MP3。'; notify('音频处理失败，可下载原始 MP3'); }
+  } finally {
+    if (current === revision) document.querySelector('#download-enhanced').disabled = !processedBlob;
+  }
+}
+gainControl.addEventListener('input', () => { gainValue.textContent = `+${Number(gainControl.value).toFixed(1)} dB`; document.querySelector('#download-enhanced').disabled = true; });
+gainControl.addEventListener('change', applyGain);
+document.querySelector('#download-enhanced').addEventListener('click', () => {
+  if (!processedBlob) return notify('请先生成音频并等待处理完成');
+  const link = document.createElement('a');
+  link.href = processedUrl; link.download = '声场-增益版.wav'; link.click();
+});
 
 const getKey = () => sessionStorage.getItem('minimax_api_key') || '';
 keyInput.value = getKey();
@@ -29,11 +103,10 @@ document.querySelector('#clear-key').addEventListener('click', () => { sessionSt
 voiceSelect.addEventListener('change', () => { voiceId.textContent = voiceSelect.value; });
 document.querySelector('#play-audio').addEventListener('click', () => { if (!audio.src) return notify('还没有可回放的音频'); audio.paused ? audio.play() : audio.pause(); });
 document.querySelector('#download-audio').addEventListener('click', async () => {
-  if (!audio.src) return notify('请先生成一段音频');
+  if (!originalBlob) return notify('请先生成一段音频');
   try {
-    const response = await fetch(audio.currentSrc || audio.src);
-    if (!response.ok) throw new Error('下载链接不可用');
-    const blob = await response.blob();
+    if (!originalBlob) throw new Error('下载链接不可用');
+    const blob = originalBlob;
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = `声场-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.mp3`;
@@ -55,7 +128,14 @@ async function requestAudio(text) {
   if (!response.ok || body.base_resp?.status_code) throw new Error(body.base_resp?.status_msg || 'MiniMax 未能生成音频');
   const source = body.data?.audio;
   if (!source) throw new Error('MiniMax 没有返回音频');
-  audio.src = source.startsWith('http') ? source : `data:audio/mpeg;base64,${source}`;
+  const sourceUrl = source.startsWith('http') ? source : `data:audio/mpeg;base64,${source}`;
+  const audioResponse = await fetch(sourceUrl);
+  if (!audioResponse.ok) throw new Error('音频下载失败，请重新生成');
+  originalBlob = await audioResponse.blob();
+  audio.pause();
+  processedBlob = null;
+  await applyGain();
+  if (!processedBlob) throw new Error('音频处理失败，请下载原始 MP3');
   await audio.play().catch(() => {});
 }
 
